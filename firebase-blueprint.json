@@ -1,0 +1,267 @@
+{
+  "entities": {
+    "ShopSettings": {
+      "title": "ShopSettings",
+      "description": "Single-shop configuration, GST settings, invoice preferences, and support contacts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "shopName": { "type": "string" },
+        "shopAddress": { "type": "string" },
+        "shopPhone": { "type": "string" },
+        "shopLogoUri": { "type": "string" },
+        "gstEnabled": { "type": "boolean" },
+        "defaultGstPercent": { "type": "number" },
+        "invoicePrefix": { "type": "string" },
+        "invoiceFormat": { "type": "string", "enum": ["STANDARD", "THERMAL_COMPACT"] },
+        "currencySymbol": { "type": "string" },
+        "defaultLanguage": { "type": "string" },
+        "supportPhonePrimary": { "type": "string" },
+        "supportPhoneSecondary": { "type": "string" },
+        "supportEmail": { "type": "string" },
+        "allowNegativeStock": { "type": "boolean" },
+        "nextBillSeq": { "type": "integer" },
+        "nextReceiptSeq": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "userId", "shopName", "shopAddress", "shopPhone", "shopLogoUri",
+        "gstEnabled", "defaultGstPercent", "invoicePrefix", "invoiceFormat",
+        "currencySymbol", "defaultLanguage", "supportPhonePrimary",
+        "supportPhoneSecondary", "supportEmail", "allowNegativeStock",
+        "nextBillSeq", "nextReceiptSeq", "createdAt", "updatedAt"
+      ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Product category for grocery inventory.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "colorHex": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "colorHex", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Kirana store product with barcode, purchase/selling price, stock, and unit.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "barcode": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "purchasePrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "unit": { "type": "string" },
+        "imageUri": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "name", "barcode", "categoryId", "categoryName",
+        "purchasePrice", "sellingPrice", "stockQty", "lowStockThreshold",
+        "unit", "imageUri", "createdAt", "updatedAt"
+      ]
+    },
+    "Society": {
+      "title": "Society",
+      "description": "Residential society or apartment complex served by the kirana shop.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "area": { "type": "string" },
+        "wings": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "area", "wings", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Normal walk-in or Society resident customer with account totals.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerType": { "type": "string", "enum": ["NORMAL", "SOCIETY"] },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "societyId": { "type": "string" },
+        "societyName": { "type": "string" },
+        "buildingName": { "type": "string" },
+        "roomNumber": { "type": "string" },
+        "customerCode": { "type": "string" },
+        "totalPurchases": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "pendingUdhaar": { "type": "number" },
+        "billCount": { "type": "integer" },
+        "lastPurchaseMillis": { "type": "integer" },
+        "lastPaymentMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "customerType", "name", "phone", "societyId", "societyName",
+        "buildingName", "roomNumber", "customerCode", "totalPurchases", "totalPaid",
+        "pendingUdhaar", "billCount", "lastPurchaseMillis", "lastPaymentMillis",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "Bill": {
+      "title": "Bill",
+      "description": "Saved grocery bill header with totals, GST, payment method, and status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "billNumber": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerType": { "type": "string", "enum": ["NORMAL", "SOCIETY"] },
+        "customerPhone": { "type": "string" },
+        "societyId": { "type": "string" },
+        "societyName": { "type": "string" },
+        "buildingName": { "type": "string" },
+        "roomNumber": { "type": "string" },
+        "itemCount": { "type": "integer" },
+        "subtotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "gstPercent": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "pendingAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "UPI", "OTHER"] },
+        "paymentStatus": { "type": "string", "enum": ["PAID", "PARTIAL", "PENDING"] },
+        "billDateMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "billNumber", "customerId", "customerName", "customerType",
+        "customerPhone", "societyId", "societyName", "buildingName", "roomNumber",
+        "itemCount", "subtotal", "discountAmount", "gstPercent", "gstAmount",
+        "grandTotal", "paidAmount", "pendingAmount", "paymentMethod",
+        "paymentStatus", "billDateMillis", "createdAt", "updatedAt"
+      ]
+    },
+    "BillItem": {
+      "title": "BillItem",
+      "description": "Individual line item belonging to a saved bill.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "billId": { "type": "string" },
+        "billNumber": { "type": "string" },
+        "customerId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "unit": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "lineTotal": { "type": "number" },
+        "billDateMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "billId", "billNumber", "customerId", "productId",
+        "productName", "unit", "quantity", "unitPrice", "lineTotal",
+        "billDateMillis", "createdAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Immutable payment or udhaar ledger entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "societyName": { "type": "string" },
+        "roomNumber": { "type": "string" },
+        "billId": { "type": "string" },
+        "billNumber": { "type": "string" },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "UPI", "OTHER"] },
+        "paymentType": { "type": "string", "enum": ["BILL_PAYMENT", "UDHAAR_SETTLEMENT", "NEW_UDHAAR"] },
+        "note": { "type": "string" },
+        "paidAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "receiptNumber", "customerId", "customerName", "societyName",
+        "roomNumber", "billId", "billNumber", "amount", "paymentMethod",
+        "paymentType", "note", "paidAtMillis", "createdAt"
+      ]
+    },
+    "InventoryTransaction": {
+      "title": "InventoryTransaction",
+      "description": "Immutable stock movement audit log entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "barcode": { "type": "string" },
+        "changeType": { "type": "string", "enum": ["SALE", "PURCHASE", "ADJUSTMENT_ADD", "ADJUSTMENT_SUB", "OPENING"] },
+        "quantityDelta": { "type": "number" },
+        "stockBefore": { "type": "number" },
+        "stockAfter": { "type": "number" },
+        "referenceId": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "productId", "productName", "barcode", "changeType",
+        "quantityDelta", "stockBefore", "stockAfter", "referenceId",
+        "note", "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ShopSettings" },
+      "description": "Shopkeeper settings document (shop)."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Product categories."
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Store product inventory."
+    },
+    "/users/{userId}/societies/{societyId}": {
+      "schema": { "$ref": "#/entities/Society" },
+      "description": "Residential societies."
+    },
+    "/users/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Normal and society customers."
+    },
+    "/users/{userId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/Bill" },
+      "description": "Saved grocery bills."
+    },
+    "/users/{userId}/billItems/{billItemId}": {
+      "schema": { "$ref": "#/entities/BillItem" },
+      "description": "Line items for bills."
+    },
+    "/users/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Customer payments and udhaar ledger entries."
+    },
+    "/users/{userId}/inventoryTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/InventoryTransaction" },
+      "description": "Stock movement audit trail."
+    }
+  }
+}

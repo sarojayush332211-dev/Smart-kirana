@@ -1,0 +1,8 @@
+{
+  "name": "Smart Kirana Manager",
+  "description": "Single-shop grocery store management app for billing, barcode scanning, inventory, society & customer accounts, udhaar ledger, WhatsApp statements, PDF invoices, and sales reports.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

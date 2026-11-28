@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Smart Kirana Manager</string>
+    <string name="sign_in_title">Smart Kirana Manager</string>
+    <string name="sign_in_subtitle">Complete billing, barcode inventory, society accounts &amp; udhaar ledger for your store.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="nav_dashboard">Home</string>
+    <string name="nav_billing">Billing</string>
+    <string name="nav_products">Products</string>
+    <string name="nav_societies">Societies</string>
+    <string name="nav_more">More</string>
+    <string name="action_scan_barcode">Scan Barcode</string>
+    <string name="action_share_whatsapp">SHARE FULL HISAB ON WHATSAPP</string>
+    <string name="error_no_phone_whatsapp">Customer has no valid mobile/WhatsApp number saved.</string>
+</resources>
