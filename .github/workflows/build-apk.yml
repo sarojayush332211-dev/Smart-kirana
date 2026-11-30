@@ -18,11 +18,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 21
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
       - name: Verify Java environment
         shell: bash
@@ -99,7 +99,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
-          cache-disabled: true
 
       - name: Create temporary debug keystore
         shell: bash
@@ -113,7 +112,7 @@ jobs:
               KEYTOOL_BIN="$(command -v keytool || true)"
             fi
             if [ -z "$KEYTOOL_BIN" ]; then
-              echo "::error::keytool could not be found in the configured Java installation."
+              echo "::error::keytool could not be found in the configured Java 17 installation."
               exit 1
             fi
             "$KEYTOOL_BIN" -genkeypair \
@@ -134,19 +133,7 @@ jobs:
           echo "Temporary debug keystore verified."
 
       - name: Build debug APK
-        shell: bash
-        run: |
-          gradle :app:assembleDebug \
-            --no-daemon \
-            --console=plain \
-            --stacktrace \
-            --no-configuration-cache \
-            --no-build-cache \
-            --no-parallel \
-            --max-workers=2 \
-            -Dkotlin.compiler.execution.strategy=daemon \
-            -Dkotlin.daemon.jvmargs=-Xmx1536m \
-            "-Dorg.gradle.jvmargs=-Xmx2560m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+        run: gradle :app:assembleDebug --stacktrace --no-daemon
 
       - name: Verify debug APK
         shell: bash
