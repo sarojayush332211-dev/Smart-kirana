@@ -18,11 +18,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 21
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
       - name: Verify Java environment
         shell: bash
@@ -63,10 +63,14 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
+          mkdir -p "$HOME/.android"
+          touch "$HOME/.android/repositories.cfg"
+
           SDKMANAGER_BIN=""
           for candidate in \
             "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
             "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager \
+            "$SDK_ROOT/tools/bin/sdkmanager" \
             "$(command -v sdkmanager 2>/dev/null || true)"; do
             if [ -n "$candidate" ] && [ -x "$candidate" ]; then
               SDKMANAGER_BIN="$candidate"
@@ -108,7 +112,7 @@ jobs:
               KEYTOOL_BIN="$(command -v keytool || true)"
             fi
             if [ -z "$KEYTOOL_BIN" ]; then
-              echo "::error::keytool could not be found in the configured Java installation."
+              echo "::error::keytool could not be found in the configured Java 17 installation."
               exit 1
             fi
             "$KEYTOOL_BIN" -genkeypair \
@@ -129,7 +133,7 @@ jobs:
           echo "Temporary debug keystore verified."
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" --stacktrace --no-daemon
+        run: gradle :app:assembleDebug --stacktrace --no-daemon
 
       - name: Verify debug APK
         shell: bash

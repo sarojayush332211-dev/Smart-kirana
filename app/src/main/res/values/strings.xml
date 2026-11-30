@@ -11,4 +11,9 @@
     <string name="action_scan_barcode">Scan Barcode</string>
     <string name="action_share_whatsapp">SHARE FULL HISAB ON WHATSAPP</string>
     <string name="error_no_phone_whatsapp">Customer has no valid mobile/WhatsApp number saved.</string>
+    <string name="low_stock_channel_name">Low-Stock Inventory Alerts</string>
+    <string name="low_stock_channel_description">Notifies you when store items fall at or below your set stock threshold.</string>
+    <string name="low_stock_alerts_title">Low-Stock Alerts</string>
+    <string name="low_stock_badge_out">OUT OF STOCK</string>
+    <string name="low_stock_badge_low">LOW STOCK</string>
 </resources>

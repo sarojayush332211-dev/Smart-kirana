@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +30,8 @@ import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.CurrencyRupee
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PointOfSale
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -33,6 +39,8 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -49,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -56,11 +65,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Bill
 import com.example.data.model.DateFilterPreset
+import com.example.data.model.InventoryChangeType
+import com.example.data.model.Product
+import com.example.data.preferences.LowStockSettings
 import com.example.ui.components.BillDetailDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.KiranaCard
 import com.example.ui.components.KpiTile
+import com.example.ui.components.LowStockAlertCenterDialog
+import com.example.ui.components.LowStockDashboardBanner
 import com.example.ui.components.PaymentStatusPill
+import com.example.ui.components.StockAdjustDialog
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.AlertRedContainer
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -74,6 +89,10 @@ import com.example.ui.theme.KiranaTealLight
 import com.example.ui.theme.OutlineHairline
 import com.example.ui.theme.PureWhite
 import com.example.ui.viewmodel.KiranaShopData
+import com.example.util.LowStockItemAlert
+import com.example.util.LowStockNotifier
+import com.example.util.StockAlertLevel
+import com.example.util.buildLowStockSignature
 import com.example.util.formatDateTime
 import com.example.util.formatInr
 import com.example.util.getDateRangeForPreset
@@ -81,16 +100,25 @@ import com.example.util.getDateRangeForPreset
 @Composable
 fun DashboardScreen(
     data: KiranaShopData,
+    lowStockAlerts: List<LowStockItemAlert>,
+    lowStockSettings: LowStockSettings,
     onNavigateBilling: () -> Unit,
     onNavigateScanner: () -> Unit,
     onNavigateProducts: (openAddProduct: Boolean) -> Unit,
+    onNavigateLowStockProducts: () -> Unit,
     onNavigateCustomers: () -> Unit,
     onNavigateSocieties: () -> Unit,
     onNavigateUdhaar: () -> Unit,
     onNavigateReports: () -> Unit,
     onNavigateSettings: () -> Unit,
+    onAdjustStock: (String, Double, InventoryChangeType, String) -> Unit,
+    onToggleNotifications: (Boolean) -> Unit,
+    onSaveDefaultThreshold: (Double) -> Unit,
+    onApplyThresholdToAll: (Double) -> Unit,
+    onDismissLowStockBanner: (String) -> Unit,
     onMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val currency = data.settings.currencySymbol.ifBlank { "₹" }
     val (todayStart, todayEnd) = remember { getDateRangeForPreset(DateFilterPreset.TODAY) }
     val todayBills = remember(data.bills, todayStart, todayEnd) {
@@ -98,8 +126,8 @@ fun DashboardScreen(
     }
     val todaySales = remember(todayBills) { todayBills.sumOf { it.grandTotal } }
     val totalProducts = data.products.size
-    val lowStockProducts = remember(data.products) {
-        data.products.filter { it.stockQty <= it.lowStockThreshold }
+    val outOfStockCount = remember(lowStockAlerts) {
+        lowStockAlerts.count { it.level == StockAlertLevel.OUT_OF_STOCK }
     }
     val totalCustomerUdhaar = remember(data.customers) {
         data.customers.sumOf { it.pendingUdhaar }
@@ -107,8 +135,23 @@ fun DashboardScreen(
     val totalCollected = remember(data.bills, data.payments) {
         data.payments.filter { it.paymentType != "NEW_UDHAAR" }.sumOf { it.amount }
     }
+    val alertSignature = remember(lowStockAlerts) { buildLowStockSignature(lowStockAlerts) }
+
+    var hasNotifPermission by remember {
+        mutableStateOf(LowStockNotifier.hasNotificationPermission(context))
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted || LowStockNotifier.hasNotificationPermission(context)
+        if (granted && lowStockAlerts.isNotEmpty() && lowStockSettings.notificationsEnabled) {
+            LowStockNotifier.postLowStockNotification(context, lowStockAlerts)
+        }
+    }
 
     var selectedBillForDetail by remember { mutableStateOf<Bill?>(null) }
+    var showAlertCenter by remember { mutableStateOf(false) }
+    var restockTarget by remember { mutableStateOf<Product?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -162,12 +205,60 @@ fun DashboardScreen(
                         )
                     }
                 }
-                IconButton(
-                    onClick = onNavigateSettings,
-                    modifier = Modifier.testTag("dashboard_settings_button")
-                ) {
-                    Icon(Icons.Rounded.Settings, contentDescription = "Shop Settings", tint = KiranaGreen)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { showAlertCenter = true },
+                        modifier = Modifier.testTag("dashboard_alerts_button")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (lowStockAlerts.isNotEmpty()) {
+                                    Badge(
+                                        containerColor = if (outOfStockCount > 0) AlertRed else KiranaAmber,
+                                        contentColor = PureWhite
+                                    ) {
+                                        Text(
+                                            text = if (lowStockAlerts.size > 99) "99+" else lowStockAlerts.size.toString()
+                                        )
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                if (lowStockAlerts.isNotEmpty()) Icons.Rounded.NotificationsActive else Icons.Rounded.Notifications,
+                                contentDescription = "Low-stock notifications (${lowStockAlerts.size})",
+                                tint = if (lowStockAlerts.isNotEmpty()) KiranaAmber else KiranaGreen
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onNavigateSettings,
+                        modifier = Modifier.testTag("dashboard_settings_button")
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Shop Settings", tint = KiranaGreen)
+                    }
                 }
+            }
+        }
+
+        // Low-Stock Threshold Notification Banner
+        if (lowStockAlerts.isNotEmpty() &&
+            lowStockSettings.notificationsEnabled &&
+            lowStockSettings.dismissedBannerSignature != alertSignature
+        ) {
+            item {
+                LowStockDashboardBanner(
+                    alerts = lowStockAlerts,
+                    hasNotificationPermission = hasNotifPermission,
+                    onRequestPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    onViewLowStock = onNavigateLowStockProducts,
+                    onOpenAlertCenter = { showAlertCenter = true },
+                    onDismiss = { onDismissLowStockBanner(alertSignature) }
+                )
             }
         }
 
@@ -250,13 +341,27 @@ fun DashboardScreen(
                     )
                     KpiTile(
                         title = "Low-Stock Items",
-                        value = lowStockProducts.size.toString(),
+                        value = lowStockAlerts.size.toString(),
                         icon = Icons.Rounded.WarningAmber,
-                        accentColor = if (lowStockProducts.isNotEmpty()) AlertRed else KiranaGreen,
-                        accentContainer = if (lowStockProducts.isNotEmpty()) AlertRedContainer else KiranaGreenLight,
-                        subtitle = if (lowStockProducts.isNotEmpty()) "Needs restock" else "All stocked",
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateProducts(false) }
+                        accentColor = when {
+                            outOfStockCount > 0 -> AlertRed
+                            lowStockAlerts.isNotEmpty() -> KiranaAmber
+                            else -> KiranaGreen
+                        },
+                        accentContainer = when {
+                            outOfStockCount > 0 -> AlertRedContainer
+                            lowStockAlerts.isNotEmpty() -> KiranaAmberLight
+                            else -> KiranaGreenLight
+                        },
+                        subtitle = when {
+                            outOfStockCount > 0 -> "$outOfStockCount out of stock"
+                            lowStockAlerts.isNotEmpty() -> "Tap to restock"
+                            else -> "All stocked"
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("kpi_low_stock_tile"),
+                        onClick = onNavigateLowStockProducts
                     )
                 }
                 Row(
@@ -452,6 +557,46 @@ fun DashboardScreen(
             items = itemsForBill,
             onDismiss = { selectedBillForDetail = null },
             onMessage = onMessage
+        )
+    }
+
+    if (showAlertCenter) {
+        LowStockAlertCenterDialog(
+            alerts = lowStockAlerts,
+            settings = lowStockSettings,
+            hasNotificationPermission = hasNotifPermission,
+            onRequestPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onToggleNotifications = onToggleNotifications,
+            onSaveDefaultThreshold = onSaveDefaultThreshold,
+            onApplyThresholdToAll = onApplyThresholdToAll,
+            onSendTestNotification = {
+                val sent = LowStockNotifier.postLowStockNotification(context, lowStockAlerts)
+                onMessage(if (sent) "Status-bar alert sent." else "Allow notification permission to send alerts.")
+            },
+            onQuickRestock = { prod ->
+                showAlertCenter = false
+                restockTarget = prod
+            },
+            onViewLowStockInProducts = {
+                showAlertCenter = false
+                onNavigateLowStockProducts()
+            },
+            onDismiss = { showAlertCenter = false }
+        )
+    }
+
+    restockTarget?.let { prod ->
+        StockAdjustDialog(
+            product = prod,
+            onDismiss = { restockTarget = null },
+            onConfirm = { delta, type, note ->
+                onAdjustStock(prod.id, delta, type, note)
+                restockTarget = null
+            }
         )
     }
 }

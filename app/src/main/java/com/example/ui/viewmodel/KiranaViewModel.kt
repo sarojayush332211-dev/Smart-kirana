@@ -20,7 +20,14 @@ import com.example.data.model.Product
 import com.example.data.model.ShopSettings
 import com.example.data.model.Society
 import com.example.data.model.UiState
+import com.example.data.preferences.LowStockPreferences
+import com.example.data.preferences.LowStockSettings
 import com.example.data.repository.KiranaRepository
+import com.example.util.LowStockItemAlert
+import com.example.util.StockAlertLevel
+import com.example.util.collectLowStockAlerts
+import com.example.util.evaluateProductStockLevel
+import com.example.util.formatQty
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -67,7 +74,8 @@ data class BillingDraftState(
 
 class KiranaViewModel(
     private val repository: KiranaRepository,
-    val currentUserId: String
+    val currentUserId: String,
+    private val lowStockPreferences: LowStockPreferences? = null
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
@@ -138,6 +146,27 @@ class KiranaViewModel(
             inventoryTransactions = p2[3] as List<InventoryTransaction>
         )
     }.toSafeUiState("shop data")
+
+    val lowStockSettings: StateFlow<LowStockSettings> =
+        (lowStockPreferences?.settingsFlow ?: MutableStateFlow(LowStockSettings()))
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = LowStockSettings()
+            )
+
+    val lowStockAlerts: StateFlow<List<LowStockItemAlert>> = shopState
+        .map { state ->
+            when (state) {
+                is UiState.Success -> collectLowStockAlerts(state.data.products)
+                else -> emptyList()
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
 
     private fun currentData(): KiranaShopData? =
         (shopState.value as? UiState.Success)?.data
@@ -275,7 +304,20 @@ class KiranaViewModel(
             result.onSuccess { savedBill ->
                 _lastSavedBill.value = savedBill
                 _billingDraft.value = BillingDraftState()
-                emitMessage("Bill ${savedBill.billNumber} saved!")
+                val newlyLowItems = draft.cartItems.mapNotNull { item ->
+                    val predicted = item.product.copy(stockQty = item.product.stockQty - item.quantity)
+                    val level = evaluateProductStockLevel(predicted)
+                    if (level != StockAlertLevel.NORMAL) {
+                        "${item.product.name} (${formatQty(predicted.stockQty)} ${item.product.unit})"
+                    } else null
+                }
+                if (newlyLowItems.isNotEmpty() && lowStockSettings.value.notificationsEnabled) {
+                    val preview = newlyLowItems.take(2).joinToString(", ")
+                    val more = if (newlyLowItems.size > 2) " +${newlyLowItems.size - 2} more" else ""
+                    emitMessage("Bill ${savedBill.billNumber} saved • Low stock: $preview$more")
+                } else {
+                    emitMessage("Bill ${savedBill.billNumber} saved!")
+                }
                 onSuccess(savedBill)
             }.onFailure { e ->
                 emitMessage(e.message ?: "Failed to save bill.")
@@ -309,11 +351,71 @@ class KiranaViewModel(
         changeType: InventoryChangeType,
         note: String
     ) {
-        val allowNegative = currentData()?.settings?.allowNegativeStock ?: false
+        val data = currentData()
+        val allowNegative = data?.settings?.allowNegativeStock ?: false
+        val targetProduct = data?.products?.firstOrNull { it.id == productId }
         viewModelScope.launch {
             repository.adjustProductStock(currentUserId, productId, delta, changeType, note, allowNegative)
-                .onSuccess { emitMessage("Stock adjusted successfully.") }
+                .onSuccess {
+                    if (targetProduct != null && changeType == InventoryChangeType.ADJUSTMENT_SUB) {
+                        val afterQty = targetProduct.stockQty - kotlin.math.abs(delta)
+                        val predicted = targetProduct.copy(stockQty = afterQty)
+                        val level = evaluateProductStockLevel(predicted)
+                        if (level != StockAlertLevel.NORMAL && lowStockSettings.value.notificationsEnabled) {
+                            emitMessage("Low stock alert: ${targetProduct.name} is now ${formatQty(afterQty)} ${targetProduct.unit}")
+                            return@onSuccess
+                        }
+                    }
+                    emitMessage("Stock adjusted successfully.")
+                }
                 .onFailure { e -> emitMessage(e.message ?: "Failed to adjust stock.") }
+        }
+    }
+
+    fun setLowStockNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            lowStockPreferences?.setNotificationsEnabled(enabled)
+            emitMessage(if (enabled) "Low-stock alerts enabled." else "Low-stock alerts muted.")
+        }
+    }
+
+    fun updateDefaultLowStockThreshold(threshold: Double) {
+        if (threshold < 0.0) {
+            emitMessage("Threshold cannot be negative.")
+            return
+        }
+        viewModelScope.launch {
+            lowStockPreferences?.setDefaultThreshold(threshold)
+            emitMessage("Default low-stock threshold saved (${formatQty(threshold)}).")
+        }
+    }
+
+    fun applyThresholdToAllProducts(threshold: Double) {
+        if (threshold < 0.0) {
+            emitMessage("Threshold cannot be negative.")
+            return
+        }
+        viewModelScope.launch {
+            lowStockPreferences?.setDefaultThreshold(threshold)
+            repository.applyLowStockThresholdToAllProducts(currentUserId, threshold)
+                .onSuccess { count ->
+                    emitMessage("Applied ≤ ${formatQty(threshold)} threshold to $count products.")
+                }
+                .onFailure { e ->
+                    emitMessage(e.message ?: "Could not update product thresholds.")
+                }
+        }
+    }
+
+    fun dismissLowStockBanner(signature: String) {
+        viewModelScope.launch {
+            lowStockPreferences?.setDismissedBannerSignature(signature)
+        }
+    }
+
+    fun markLowStockNotified(signature: String) {
+        viewModelScope.launch {
+            lowStockPreferences?.setLastNotifiedSignature(signature)
         }
     }
 

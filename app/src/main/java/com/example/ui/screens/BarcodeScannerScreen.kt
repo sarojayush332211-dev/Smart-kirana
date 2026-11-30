@@ -72,13 +72,18 @@ import com.example.data.model.Category
 import com.example.data.model.Product
 import com.example.ui.components.KiranaCard
 import com.example.ui.components.ProductFormDialog
+import com.example.ui.components.StockLevelBadge
 import com.example.ui.theme.AlertRed
+import com.example.ui.theme.AlertRedSoft
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.KiranaAmber
+import com.example.ui.theme.KiranaAmberSoft
 import com.example.ui.theme.KiranaGreen
 import com.example.ui.theme.KiranaGreenLight
 import com.example.ui.theme.KiranaGreenSoft
 import com.example.ui.theme.PureWhite
+import com.example.util.StockAlertLevel
+import com.example.util.evaluateProductStockLevel
 import com.example.util.formatInr
 import com.example.util.formatQty
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
@@ -93,6 +98,7 @@ fun BarcodeScannerScreen(
     products: List<Product>,
     categories: List<Category>,
     currencySymbol: String,
+    defaultLowStockThreshold: Double = 5.0,
     onAddToBill: (Product, Double) -> Unit,
     onSaveNewProduct: (Product, onSaved: (String) -> Unit) -> Unit,
     onGoToBilling: () -> Unit,
@@ -351,9 +357,20 @@ fun BarcodeScannerScreen(
                 item {
                     val qty = quantityText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
                     val lineTotal = prod.sellingPrice * qty
+                    val stockLevel = evaluateProductStockLevel(prod)
                     KiranaCard(
                         modifier = Modifier.fillMaxWidth(),
-                        containerColor = KiranaGreenSoft
+                        containerColor = when (stockLevel) {
+                            StockAlertLevel.OUT_OF_STOCK -> AlertRedSoft
+                            StockAlertLevel.LOW_STOCK -> KiranaAmberSoft
+                            StockAlertLevel.NORMAL -> KiranaGreenSoft
+                        },
+                        borderColor = when (stockLevel) {
+                            StockAlertLevel.OUT_OF_STOCK -> AlertRed
+                            StockAlertLevel.LOW_STOCK -> KiranaAmber
+                            StockAlertLevel.NORMAL -> KiranaGreen
+                        },
+                        borderWidth = if (stockLevel != StockAlertLevel.NORMAL) 1.5.dp else 1.dp
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -384,11 +401,24 @@ fun BarcodeScannerScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        if (stockLevel != StockAlertLevel.NORMAL) {
+                            Spacer(Modifier.height(8.dp))
+                            StockLevelBadge(
+                                level = stockLevel,
+                                threshold = prod.lowStockThreshold,
+                                unit = prod.unit
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Text(
-                            "Available Stock: ${formatQty(prod.stockQty)} ${prod.unit}",
+                            "Available Stock: ${formatQty(prod.stockQty)} / Min ${formatQty(prod.lowStockThreshold)} ${prod.unit}",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (prod.stockQty <= prod.lowStockThreshold) KiranaAmber else MaterialTheme.colorScheme.onSurface
+                            fontWeight = if (stockLevel != StockAlertLevel.NORMAL) FontWeight.Bold else FontWeight.Normal,
+                            color = when (stockLevel) {
+                                StockAlertLevel.OUT_OF_STOCK -> AlertRed
+                                StockAlertLevel.LOW_STOCK -> KiranaAmber
+                                StockAlertLevel.NORMAL -> MaterialTheme.colorScheme.onSurface
+                            }
                         )
                         Spacer(Modifier.height(10.dp))
 
@@ -455,6 +485,7 @@ fun BarcodeScannerScreen(
             initialProduct = null,
             prefilledBarcode = unknownCode,
             categories = categories,
+            defaultLowStockThreshold = defaultLowStockThreshold,
             onDismiss = { showAddUnknownProductDialog = null },
             onSave = { newProd ->
                 onSaveNewProduct(newProd) { savedId ->

@@ -497,6 +497,41 @@ class KiranaRepository(
         }
     }
 
+    suspend fun applyLowStockThresholdToAllProducts(
+        userId: String,
+        threshold: Double
+    ): Result<Int> {
+        val path = "users/$userId/products"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanThreshold = round2(threshold)
+            require(cleanThreshold >= 0.0) { "Low-stock threshold cannot be negative." }
+            val snap = userDoc(uid).collection("products").get().await()
+            val docs = snap.documents
+            if (docs.isEmpty()) return Result.success(0)
+
+            docs.chunked(450).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { doc ->
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "lowStockThreshold" to cleanThreshold,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(docs.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveSociety(userId: String, society: Society): Result<String> {
         var path = "users/$userId/societies"
         return try {

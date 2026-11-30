@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,27 +75,47 @@ import coil.compose.AsyncImage
 import com.example.data.model.InventoryChangeType
 import com.example.data.model.InventoryTransaction
 import com.example.data.model.Product
+import com.example.data.preferences.LowStockSettings
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.KiranaCard
+import com.example.ui.components.LowStockAlertCenterDialog
 import com.example.ui.components.ProductFormDialog
+import com.example.ui.components.StockAdjustDialog
+import com.example.ui.components.StockLevelBadge
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.AlertRedContainer
+import com.example.ui.theme.AlertRedSoft
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.KiranaAmber
+import com.example.ui.theme.KiranaAmberLight
+import com.example.ui.theme.KiranaAmberSoft
 import com.example.ui.theme.KiranaGreen
 import com.example.ui.theme.KiranaGreenLight
 import com.example.ui.theme.OutlineHairline
 import com.example.ui.theme.PureWhite
 import com.example.ui.viewmodel.KiranaShopData
+import com.example.util.LowStockItemAlert
+import com.example.util.LowStockNotifier
+import com.example.util.StockAlertLevel
+import com.example.util.evaluateProductStockLevel
 import com.example.util.formatDateTime
 import com.example.util.formatInr
 import com.example.util.formatQty
+import com.example.util.isProductLowStock
 
 @Composable
 fun ProductsScreen(
     data: KiranaShopData,
     openAddImmediately: Boolean,
     onConsumeOpenAdd: () -> Unit,
+    openLowStockOnly: Boolean = false,
+    onConsumeOpenLowStock: () -> Unit = {},
+    lowStockSettings: LowStockSettings = LowStockSettings(),
+    lowStockAlerts: List<LowStockItemAlert> = emptyList(),
+    onToggleNotifications: (Boolean) -> Unit = {},
+    onSaveDefaultThreshold: (Double) -> Unit = {},
+    onApplyThresholdToAll: (Double) -> Unit = {},
     onOpenScanner: () -> Unit,
     onSaveProduct: (Product) -> Unit,
     onDeleteProduct: (String) -> Unit,
@@ -97,17 +123,28 @@ fun ProductsScreen(
     onSaveCategory: (String) -> Unit,
     onAddToBill: (Product) -> Unit
 ) {
+    val context = LocalContext.current
     val currency = data.settings.currencySymbol.ifBlank { "₹" }
     var search by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("ALL") }
     var onlyLowStock by remember { mutableStateOf(false) }
 
     var showProductForm by remember { mutableStateOf(false) }
+    var showAlertCenter by remember { mutableStateOf(false) }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var detailProduct by remember { mutableStateOf<Product?>(null) }
     var adjustProduct by remember { mutableStateOf<Product?>(null) }
     var deleteProductTarget by remember { mutableStateOf<Product?>(null) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
+
+    var hasNotifPermission by remember {
+        mutableStateOf(LowStockNotifier.hasNotificationPermission(context))
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted || LowStockNotifier.hasNotificationPermission(context)
+    }
 
     LaunchedEffect(openAddImmediately) {
         if (openAddImmediately) {
@@ -117,18 +154,38 @@ fun ProductsScreen(
         }
     }
 
+    LaunchedEffect(openLowStockOnly) {
+        if (openLowStockOnly) {
+            onlyLowStock = true
+            onConsumeOpenLowStock()
+        }
+    }
+
     val lowStockCount = remember(data.products) {
-        data.products.count { it.stockQty <= it.lowStockThreshold }
+        data.products.count { isProductLowStock(it) }
     }
 
     val filteredProducts = remember(data.products, search, selectedCategory, onlyLowStock) {
-        data.products.filter { prod ->
+        val base = data.products.filter { prod ->
             val matchSearch = search.isBlank() ||
                 prod.name.contains(search, true) ||
                 prod.barcode.contains(search, true)
             val matchCat = selectedCategory == "ALL" || prod.categoryName == selectedCategory
-            val matchLow = !onlyLowStock || prod.stockQty <= prod.lowStockThreshold
+            val matchLow = !onlyLowStock || isProductLowStock(prod)
             matchSearch && matchCat && matchLow
+        }
+        if (onlyLowStock) {
+            base.sortedWith(
+                compareBy<Product> { prod ->
+                    when (evaluateProductStockLevel(prod)) {
+                        StockAlertLevel.OUT_OF_STOCK -> 0
+                        StockAlertLevel.LOW_STOCK -> 1
+                        StockAlertLevel.NORMAL -> 2
+                    }
+                }.thenBy { it.stockQty }.thenBy { it.name.lowercase() }
+            )
+        } else {
+            base
         }
     }
 
@@ -204,7 +261,17 @@ fun ProductsScreen(
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = AlertRedContainer,
                                 selectedLabelColor = AlertRed
-                            )
+                            ),
+                            modifier = Modifier.testTag("products_low_stock_filter_chip")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { showAlertCenter = true },
+                            leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Threshold ≤ ${formatQty(lowStockSettings.defaultLowStockThreshold)}") },
+                            modifier = Modifier.testTag("products_threshold_chip")
                         )
                     }
                     item {
@@ -247,9 +314,27 @@ fun ProductsScreen(
                 }
             } else {
                 items(filteredProducts, key = { it.id }) { prod ->
-                    val isLow = prod.stockQty <= prod.lowStockThreshold
+                    val stockLevel = evaluateProductStockLevel(prod)
+                    val isOut = stockLevel == StockAlertLevel.OUT_OF_STOCK
+                    val isLow = stockLevel == StockAlertLevel.LOW_STOCK
+                    val isFlagged = stockLevel != StockAlertLevel.NORMAL
+                    val cardContainer = when (stockLevel) {
+                        StockAlertLevel.OUT_OF_STOCK -> AlertRedSoft
+                        StockAlertLevel.LOW_STOCK -> KiranaAmberSoft
+                        StockAlertLevel.NORMAL -> PureWhite
+                    }
+                    val cardBorder = when (stockLevel) {
+                        StockAlertLevel.OUT_OF_STOCK -> AlertRed
+                        StockAlertLevel.LOW_STOCK -> KiranaAmber
+                        StockAlertLevel.NORMAL -> OutlineHairline
+                    }
                     KiranaCard(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("product_card_${prod.id}"),
+                        containerColor = cardContainer,
+                        borderColor = cardBorder,
+                        borderWidth = if (isFlagged) 1.5.dp else 1.dp,
                         onClick = { detailProduct = prod }
                     ) {
                         Row(
@@ -264,27 +349,47 @@ fun ProductsScreen(
                                     modifier = Modifier
                                         .size(54.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .border(1.dp, OutlineHairline, RoundedCornerShape(12.dp)),
+                                        .border(if (isFlagged) 1.5.dp else 1.dp, cardBorder, RoundedCornerShape(12.dp)),
                                     contentScale = ContentScale.Crop
                                 )
                             } else {
+                                val iconBg = when (stockLevel) {
+                                    StockAlertLevel.OUT_OF_STOCK -> AlertRedContainer
+                                    StockAlertLevel.LOW_STOCK -> KiranaAmberLight
+                                    StockAlertLevel.NORMAL -> KiranaGreenLight
+                                }
+                                val iconFg = when (stockLevel) {
+                                    StockAlertLevel.OUT_OF_STOCK -> AlertRed
+                                    StockAlertLevel.LOW_STOCK -> KiranaAmber
+                                    StockAlertLevel.NORMAL -> KiranaGreen
+                                }
                                 Box(
                                     modifier = Modifier
                                         .size(54.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isLow) AlertRedContainer else KiranaGreenLight),
+                                        .background(iconBg),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        Icons.Rounded.Inventory2,
+                                        if (isFlagged) Icons.Rounded.WarningAmber else Icons.Rounded.Inventory2,
                                         contentDescription = null,
-                                        tint = if (isLow) AlertRed else KiranaGreen
+                                        tint = iconFg
                                     )
                                 }
                             }
 
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
                                 Text(prod.name, style = MaterialTheme.typography.titleMedium)
+                                if (isFlagged) {
+                                    StockLevelBadge(
+                                        level = stockLevel,
+                                        threshold = prod.lowStockThreshold,
+                                        unit = prod.unit
+                                    )
+                                }
                                 Text(
                                     "${prod.categoryName}${if (prod.barcode.isNotBlank()) " • ${prod.barcode}" else ""}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -301,15 +406,43 @@ fun ProductsScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        "Stock: ${formatQty(prod.stockQty)} ${prod.unit}",
+                                        text = if (isFlagged) {
+                                            "Stock: ${formatQty(prod.stockQty)} / Min ${formatQty(prod.lowStockThreshold)} ${prod.unit}"
+                                        } else {
+                                            "Stock: ${formatQty(prod.stockQty)} ${prod.unit}"
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (isLow) AlertRed else MaterialTheme.colorScheme.onSurfaceVariant
+                                        fontWeight = if (isFlagged) FontWeight.Bold else FontWeight.Normal,
+                                        color = when {
+                                            isOut -> AlertRed
+                                            isLow -> KiranaAmber
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
                             }
 
-                            IconButton(onClick = { onAddToBill(prod) }) {
-                                Icon(Icons.Rounded.AddShoppingCart, contentDescription = "Add to bill", tint = KiranaGreen)
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(onClick = { onAddToBill(prod) }) {
+                                    Icon(Icons.Rounded.AddShoppingCart, contentDescription = "Add to bill", tint = KiranaGreen)
+                                }
+                                if (isFlagged) {
+                                    TextButton(
+                                        onClick = { adjustProduct = prod },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.testTag("restock_product_${prod.id}")
+                                    ) {
+                                        Text(
+                                            "+ Restock",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isOut) AlertRed else KiranaAmber
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -325,6 +458,7 @@ fun ProductsScreen(
             initialProduct = editingProduct,
             prefilledBarcode = null,
             categories = data.categories,
+            defaultLowStockThreshold = lowStockSettings.defaultLowStockThreshold,
             onDismiss = { showProductForm = false },
             onScanBarcodeRequested = {
                 showProductForm = false
@@ -334,6 +468,34 @@ fun ProductsScreen(
                 onSaveProduct(prod)
                 showProductForm = false
             }
+        )
+    }
+
+    if (showAlertCenter) {
+        LowStockAlertCenterDialog(
+            alerts = lowStockAlerts,
+            settings = lowStockSettings,
+            hasNotificationPermission = hasNotifPermission,
+            onRequestPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onToggleNotifications = onToggleNotifications,
+            onSaveDefaultThreshold = onSaveDefaultThreshold,
+            onApplyThresholdToAll = onApplyThresholdToAll,
+            onSendTestNotification = {
+                LowStockNotifier.postLowStockNotification(context, lowStockAlerts)
+            },
+            onQuickRestock = { prod ->
+                showAlertCenter = false
+                adjustProduct = prod
+            },
+            onViewLowStockInProducts = {
+                onlyLowStock = true
+                showAlertCenter = false
+            },
+            onDismiss = { showAlertCenter = false }
         )
     }
 
@@ -472,9 +634,39 @@ private fun ProductDetailDialog(
                         Text("Selling", style = MaterialTheme.typography.labelSmall)
                         Text(formatInr(product.sellingPrice, currencySymbol), style = MaterialTheme.typography.titleMedium, color = KiranaGreen)
                     }
-                    KiranaCard(modifier = Modifier.weight(1f)) {
+                    val stockLevel = evaluateProductStockLevel(product)
+                    val stockBg = when (stockLevel) {
+                        StockAlertLevel.OUT_OF_STOCK -> AlertRedSoft
+                        StockAlertLevel.LOW_STOCK -> KiranaAmberSoft
+                        StockAlertLevel.NORMAL -> PureWhite
+                    }
+                    val stockBorder = when (stockLevel) {
+                        StockAlertLevel.OUT_OF_STOCK -> AlertRed
+                        StockAlertLevel.LOW_STOCK -> KiranaAmber
+                        StockAlertLevel.NORMAL -> OutlineHairline
+                    }
+                    KiranaCard(
+                        modifier = Modifier.weight(1f),
+                        containerColor = stockBg,
+                        borderColor = stockBorder,
+                        borderWidth = if (stockLevel != StockAlertLevel.NORMAL) 1.5.dp else 1.dp
+                    ) {
                         Text("Stock", style = MaterialTheme.typography.labelSmall)
-                        Text("${formatQty(product.stockQty)} ${product.unit}", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${formatQty(product.stockQty)} ${product.unit}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = when (stockLevel) {
+                                StockAlertLevel.OUT_OF_STOCK -> AlertRed
+                                StockAlertLevel.LOW_STOCK -> KiranaAmber
+                                StockAlertLevel.NORMAL -> MaterialTheme.colorScheme.onSurface
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Min: ${formatQty(product.lowStockThreshold)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
@@ -540,71 +732,4 @@ private fun ProductDetailDialog(
             }
         }
     }
-}
-
-@Composable
-private fun StockAdjustDialog(
-    product: Product,
-    onDismiss: () -> Unit,
-    onConfirm: (Double, InventoryChangeType, String) -> Unit
-) {
-    var mode by remember { mutableStateOf(InventoryChangeType.PURCHASE) }
-    var qtyText by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Adjust Stock: ${product.name}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "Current Stock: ${formatQty(product.stockQty)} ${product.unit}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        InventoryChangeType.PURCHASE to "Purchase +",
-                        InventoryChangeType.ADJUSTMENT_ADD to "Add +",
-                        InventoryChangeType.ADJUSTMENT_SUB to "Deduct -"
-                    ).forEach { (type, label) ->
-                        FilterChip(
-                            selected = mode == type,
-                            onClick = { mode = type },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = qtyText,
-                    onValueChange = { qtyText = it },
-                    label = { Text("Quantity (${product.unit})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("Reason / Supplier Note") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val qty = qtyText.toDoubleOrNull()
-                    if (qty != null && qty > 0.0) {
-                        onConfirm(qty, mode, note)
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = KiranaGreen)
-            ) { Text("Update Stock") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
 }

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -62,18 +64,25 @@ import com.example.data.model.PaymentStatus
 import com.example.data.model.Product
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.KiranaCard
+import com.example.ui.components.StockLevelBadge
 import com.example.ui.theme.AlertRed
+import com.example.ui.theme.AlertRedSoft
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.KiranaAmber
+import com.example.ui.theme.KiranaAmberSoft
 import com.example.ui.theme.KiranaGreen
 import com.example.ui.theme.KiranaGreenLight
 import com.example.ui.theme.KiranaGreenSoft
 import com.example.ui.theme.KiranaTeal
 import com.example.ui.theme.OutlineHairline
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.WhatsAppGreen
 import com.example.ui.viewmodel.BillingDraftState
 import com.example.ui.viewmodel.KiranaShopData
 import com.example.util.PdfGenerator
+import com.example.util.StockAlertLevel
 import com.example.util.buildSingleBillWhatsAppMessage
+import com.example.util.evaluateProductStockLevel
 import com.example.util.formatInr
 import com.example.util.formatQty
 import com.example.util.openWhatsAppClickToChat
@@ -373,21 +382,58 @@ fun BillingScreen(
                     )
                 } else {
                     matchingProducts.forEach { prod ->
+                        val stockLevel = evaluateProductStockLevel(prod)
+                        val isOut = stockLevel == StockAlertLevel.OUT_OF_STOCK
+                        val isLow = stockLevel == StockAlertLevel.LOW_STOCK
+                        val isFlagged = stockLevel != StockAlertLevel.NORMAL
+                        val rowBg = when (stockLevel) {
+                            StockAlertLevel.OUT_OF_STOCK -> AlertRedSoft
+                            StockAlertLevel.LOW_STOCK -> KiranaAmberSoft
+                            StockAlertLevel.NORMAL -> PureWhite
+                        }
+                        val rowBorder = when (stockLevel) {
+                            StockAlertLevel.OUT_OF_STOCK -> AlertRed
+                            StockAlertLevel.LOW_STOCK -> KiranaAmber
+                            StockAlertLevel.NORMAL -> OutlineHairline
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 3.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(rowBg)
+                                .then(
+                                    if (isFlagged) Modifier.border(1.dp, rowBorder, RoundedCornerShape(10.dp))
+                                    else Modifier
+                                )
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(prod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                if (isFlagged) {
+                                    StockLevelBadge(
+                                        level = stockLevel,
+                                        threshold = prod.lowStockThreshold,
+                                        unit = prod.unit
+                                    )
+                                }
                                 Text(
-                                    "${formatInr(prod.sellingPrice, currency)} / ${prod.unit} • Stock: ${formatQty(prod.stockQty)}",
+                                    "${formatInr(prod.sellingPrice, currency)} / ${prod.unit} • Stock: ${formatQty(prod.stockQty)} (Min ${formatQty(prod.lowStockThreshold)})",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (prod.stockQty <= prod.lowStockThreshold) AlertRed else MaterialTheme.colorScheme.onSurfaceVariant
+                                    fontWeight = if (isFlagged) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = when {
+                                        isOut -> AlertRed
+                                        isLow -> KiranaAmber
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
+                            Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = { onAddProduct(prod) },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -420,7 +466,23 @@ fun BillingScreen(
             }
         } else {
             items(draft.cartItems, key = { it.product.id }) { cartItem ->
-                KiranaCard(modifier = Modifier.fillMaxWidth()) {
+                val postSaleQty = cartItem.product.stockQty - cartItem.quantity
+                val postSaleLevel = evaluateProductStockLevel(cartItem.product.copy(stockQty = postSaleQty))
+                val isCartFlagged = postSaleLevel != StockAlertLevel.NORMAL
+                KiranaCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = when (postSaleLevel) {
+                        StockAlertLevel.OUT_OF_STOCK -> AlertRedSoft
+                        StockAlertLevel.LOW_STOCK -> KiranaAmberSoft
+                        StockAlertLevel.NORMAL -> PureWhite
+                    },
+                    borderColor = when (postSaleLevel) {
+                        StockAlertLevel.OUT_OF_STOCK -> AlertRed
+                        StockAlertLevel.LOW_STOCK -> KiranaAmber
+                        StockAlertLevel.NORMAL -> OutlineHairline
+                    },
+                    borderWidth = if (isCartFlagged) 1.5.dp else 1.dp
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -433,6 +495,18 @@ fun BillingScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (isCartFlagged) {
+                                Text(
+                                    text = if (postSaleQty <= 0.0) {
+                                        "Alert: Will be out of stock (${formatQty(postSaleQty)} left)"
+                                    } else {
+                                        "Low-stock alert: ${formatQty(postSaleQty)} ${cartItem.product.unit} left (Min ${formatQty(cartItem.product.lowStockThreshold)})"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (postSaleLevel == StockAlertLevel.OUT_OF_STOCK) AlertRed else KiranaAmber
+                                )
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { onUpdateQty(cartItem.product.id, cartItem.quantity - 1.0) }) {

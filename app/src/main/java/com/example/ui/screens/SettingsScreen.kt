@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,18 +54,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.InvoiceFormat
 import com.example.data.model.ShopSettings
+import com.example.data.preferences.LowStockSettings
 import com.example.ui.components.KiranaCard
 import com.example.ui.theme.AlertRed
+import com.example.ui.theme.KiranaAmber
 import com.example.ui.theme.KiranaGreen
 import com.example.ui.theme.KiranaGreenLight
 import com.example.ui.theme.OutlineHairline
 import com.example.ui.theme.PureWhite
+import com.example.util.LowStockNotifier
 import com.example.util.PdfGenerator
 import com.example.util.formatQty
 import java.io.File
@@ -71,6 +78,10 @@ import java.io.File
 @Composable
 fun SettingsScreen(
     settings: ShopSettings,
+    lowStockSettings: LowStockSettings = LowStockSettings(),
+    onToggleLowStockNotifications: (Boolean) -> Unit = {},
+    onSaveDefaultLowStockThreshold: (Double) -> Unit = {},
+    onApplyThresholdToAllProducts: (Double) -> Unit = {},
     onSaveSettings: (ShopSettings) -> Unit,
     onExportBackup: () -> File?,
     onSignOut: () -> Unit,
@@ -92,6 +103,18 @@ fun SettingsScreen(
     var supportPhone1 by remember(settings) { mutableStateOf(settings.supportPhonePrimary) }
     var supportPhone2 by remember(settings) { mutableStateOf(settings.supportPhoneSecondary) }
     var supportEmail by remember(settings) { mutableStateOf(settings.supportEmail) }
+    var defaultThresholdInput by remember(lowStockSettings.defaultLowStockThreshold) {
+        mutableStateOf(formatQty(lowStockSettings.defaultLowStockThreshold))
+    }
+    var hasNotifPermission by remember {
+        mutableStateOf(LowStockNotifier.hasNotificationPermission(context))
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted || LowStockNotifier.hasNotificationPermission(context)
+    }
 
     val logoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -242,6 +265,105 @@ fun SettingsScreen(
                             Text("Keep OFF to prevent billing out-of-stock items", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = allowNegativeStock, onCheckedChange = { allowNegativeStock = it })
+                    }
+                }
+            }
+
+            item {
+                KiranaCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = KiranaAmber)
+                        Text("Low-Stock Alerts & Thresholds", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Low-Stock Notifications", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Highlight items below threshold & send status-bar alerts",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = lowStockSettings.notificationsEnabled,
+                            onCheckedChange = { enabled ->
+                                onToggleLowStockNotifications(enabled)
+                                if (enabled && !hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            modifier = Modifier.testTag("settings_low_stock_notif_switch")
+                        )
+                    }
+                    if (!hasNotifPermission && lowStockSettings.notificationsEnabled) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_allow_notifications_button")
+                        ) {
+                            Text("Grant Android Notification Permission")
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = defaultThresholdInput,
+                            onValueChange = { defaultThresholdInput = it },
+                            label = { Text("Default Min Threshold") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_default_threshold_input")
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val parsed = defaultThresholdInput.toDoubleOrNull()
+                                if (parsed != null && parsed >= 0.0) {
+                                    onSaveDefaultLowStockThreshold(parsed)
+                                } else {
+                                    onMessage("Enter a valid non-negative quantity.")
+                                }
+                            },
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("settings_save_threshold_button")
+                        ) {
+                            Text("Save")
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val parsed = defaultThresholdInput.toDoubleOrNull()
+                            if (parsed != null && parsed >= 0.0) {
+                                onApplyThresholdToAllProducts(parsed)
+                            } else {
+                                onMessage("Enter a valid non-negative quantity.")
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_apply_threshold_all_button")
+                    ) {
+                        Text("Apply ≤ ${defaultThresholdInput.ifBlank { "5" }} Threshold to All Products")
                     }
                 }
             }

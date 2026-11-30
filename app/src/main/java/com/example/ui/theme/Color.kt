@@ -11,6 +11,7 @@ val KiranaGreenSoft = Color(0xFFF1F9F4)
 // Secondary Warm Saffron / Udhaar Amber
 val KiranaAmber = Color(0xFFC76D1B)
 val KiranaAmberLight = Color(0xFFFFECDC)
+val KiranaAmberSoft = Color(0xFFFFF8F0)
 val KiranaAmberDark = Color(0xFF6B3600)
 
 // Tertiary Teal Slate for Societies & Analytics
@@ -30,4 +31,5 @@ val InkSecondary = Color(0xFF4B5D52)
 val InkMuted = Color(0xFF728579)
 val AlertRed = Color(0xFFC62828)
 val AlertRedContainer = Color(0xFFFFE5E5)
+val AlertRedSoft = Color(0xFFFFF4F4)
 val WhatsAppGreen = Color(0xFF128C7E)

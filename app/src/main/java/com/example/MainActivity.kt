@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -66,6 +67,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.model.UiState
+import com.example.data.preferences.LowStockPreferences
 import com.example.data.repository.KiranaRepository
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOutShopkeeper
@@ -85,6 +87,8 @@ import com.example.ui.theme.KiranaGreenLight
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SmartKiranaTheme
 import com.example.ui.viewmodel.KiranaViewModel
+import com.example.util.LowStockNotifier
+import com.example.util.buildLowStockSignature
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -121,19 +125,38 @@ private val topNavDestinations = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    private var openLowStockRequested by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (intent?.getBooleanExtra(LowStockNotifier.EXTRA_OPEN_LOW_STOCK, false) == true) {
+            openLowStockRequested = true
+        }
         setContent {
             SmartKiranaTheme {
-                AppContent()
+                AppContent(
+                    openLowStockRequested = openLowStockRequested,
+                    onConsumeOpenLowStockRequest = { openLowStockRequested = false }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(LowStockNotifier.EXTRA_OPEN_LOW_STOCK, false)) {
+            openLowStockRequested = true
         }
     }
 }
 
 @Composable
-fun AppContent() {
+fun AppContent(
+    openLowStockRequested: Boolean = false,
+    onConsumeOpenLowStockRequest: () -> Unit = {}
+) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -149,13 +172,21 @@ fun AppContent() {
         AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
     } else {
         key(user.uid) {
-            SmartKiranaAppShell(currentUserId = user.uid)
+            SmartKiranaAppShell(
+                currentUserId = user.uid,
+                openLowStockRequested = openLowStockRequested,
+                onConsumeOpenLowStockRequest = onConsumeOpenLowStockRequest
+            )
         }
     }
 }
 
 @Composable
-fun SmartKiranaAppShell(currentUserId: String) {
+fun SmartKiranaAppShell(
+    currentUserId: String,
+    openLowStockRequested: Boolean = false,
+    onConsumeOpenLowStockRequest: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -169,12 +200,18 @@ fun SmartKiranaAppShell(currentUserId: String) {
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
-                KiranaViewModel(KiranaRepository(db), currentUserId)
+                KiranaViewModel(
+                    repository = KiranaRepository(db),
+                    currentUserId = currentUserId,
+                    lowStockPreferences = LowStockPreferences(app)
+                )
             }
         }
     )
 
     val shopState by viewModel.shopState.collectAsStateWithLifecycle()
+    val lowStockSettings by viewModel.lowStockSettings.collectAsStateWithLifecycle()
+    val lowStockAlerts by viewModel.lowStockAlerts.collectAsStateWithLifecycle()
     val billingDraft by viewModel.billingDraft.collectAsStateWithLifecycle()
     val lastSavedBill by viewModel.lastSavedBill.collectAsStateWithLifecycle()
 
@@ -189,6 +226,43 @@ fun SmartKiranaAppShell(currentUserId: String) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     var openAddProductImmediately by remember { mutableStateOf(false) }
+    var openLowStockImmediately by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openLowStockRequested, shopState) {
+        if (openLowStockRequested && shopState is UiState.Success) {
+            openLowStockImmediately = true
+            navController.navigate(KiranaRoutes.PRODUCTS) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+            onConsumeOpenLowStockRequest()
+        }
+    }
+
+    LaunchedEffect(shopState, lowStockAlerts, lowStockSettings.notificationsEnabled) {
+        if (shopState !is UiState.Success) return@LaunchedEffect
+        if (!lowStockSettings.notificationsEnabled) {
+            LowStockNotifier.cancelLowStockNotification(context)
+            return@LaunchedEffect
+        }
+        if (lowStockAlerts.isEmpty()) {
+            LowStockNotifier.cancelLowStockNotification(context)
+            if (lowStockSettings.lastNotifiedSignature.isNotEmpty()) {
+                viewModel.markLowStockNotified("")
+            }
+            return@LaunchedEffect
+        }
+        val signature = buildLowStockSignature(lowStockAlerts)
+        if (signature != lowStockSettings.lastNotifiedSignature) {
+            val posted = LowStockNotifier.postLowStockNotification(context, lowStockAlerts)
+            if (posted) {
+                viewModel.markLowStockNotified(signature)
+            }
+        }
+    }
 
     fun navigateTopLevel(route: String) {
         navController.navigate(route) {
@@ -305,10 +379,16 @@ fun SmartKiranaAppShell(currentUserId: String) {
                                 composable(KiranaRoutes.DASHBOARD) {
                                     DashboardScreen(
                                         data = data,
+                                        lowStockAlerts = lowStockAlerts,
+                                        lowStockSettings = lowStockSettings,
                                         onNavigateBilling = { navigateTopLevel(KiranaRoutes.BILLING) },
                                         onNavigateScanner = { navController.navigate(KiranaRoutes.SCANNER) },
                                         onNavigateProducts = { openAdd ->
                                             openAddProductImmediately = openAdd
+                                            navigateTopLevel(KiranaRoutes.PRODUCTS)
+                                        },
+                                        onNavigateLowStockProducts = {
+                                            openLowStockImmediately = true
                                             navigateTopLevel(KiranaRoutes.PRODUCTS)
                                         },
                                         onNavigateCustomers = { navController.navigate(KiranaRoutes.CUSTOMERS) },
@@ -316,6 +396,11 @@ fun SmartKiranaAppShell(currentUserId: String) {
                                         onNavigateUdhaar = { navController.navigate(KiranaRoutes.UDHAAR) },
                                         onNavigateReports = { navController.navigate(KiranaRoutes.REPORTS) },
                                         onNavigateSettings = { navController.navigate(KiranaRoutes.SETTINGS) },
+                                        onAdjustStock = viewModel::adjustStock,
+                                        onToggleNotifications = viewModel::setLowStockNotificationsEnabled,
+                                        onSaveDefaultThreshold = viewModel::updateDefaultLowStockThreshold,
+                                        onApplyThresholdToAll = viewModel::applyThresholdToAllProducts,
+                                        onDismissLowStockBanner = viewModel::dismissLowStockBanner,
                                         onMessage = viewModel::emitMessage
                                     )
                                 }
@@ -345,6 +430,7 @@ fun SmartKiranaAppShell(currentUserId: String) {
                                         products = data.products,
                                         categories = data.categories,
                                         currencySymbol = data.settings.currencySymbol.ifBlank { "₹" },
+                                        defaultLowStockThreshold = lowStockSettings.defaultLowStockThreshold,
                                         onAddToBill = { product, qty ->
                                             viewModel.addProductToCart(product, qty)
                                         },
@@ -364,6 +450,13 @@ fun SmartKiranaAppShell(currentUserId: String) {
                                         data = data,
                                         openAddImmediately = openAddProductImmediately,
                                         onConsumeOpenAdd = { openAddProductImmediately = false },
+                                        openLowStockOnly = openLowStockImmediately,
+                                        onConsumeOpenLowStock = { openLowStockImmediately = false },
+                                        lowStockSettings = lowStockSettings,
+                                        lowStockAlerts = lowStockAlerts,
+                                        onToggleNotifications = viewModel::setLowStockNotificationsEnabled,
+                                        onSaveDefaultThreshold = viewModel::updateDefaultLowStockThreshold,
+                                        onApplyThresholdToAll = viewModel::applyThresholdToAllProducts,
                                         onOpenScanner = { navController.navigate(KiranaRoutes.SCANNER) },
                                         onSaveProduct = { prod -> viewModel.saveProduct(prod) },
                                         onDeleteProduct = viewModel::deleteProduct,
@@ -445,6 +538,10 @@ fun SmartKiranaAppShell(currentUserId: String) {
                                 composable(KiranaRoutes.SETTINGS) {
                                     SettingsScreen(
                                         settings = data.settings,
+                                        lowStockSettings = lowStockSettings,
+                                        onToggleLowStockNotifications = viewModel::setLowStockNotificationsEnabled,
+                                        onSaveDefaultLowStockThreshold = viewModel::updateDefaultLowStockThreshold,
+                                        onApplyThresholdToAllProducts = viewModel::applyThresholdToAllProducts,
                                         onSaveSettings = viewModel::saveShopSettings,
                                         onExportBackup = { viewModel.createBackupFile(context) },
                                         onSignOut = { signOutShopkeeper(credentialManager, scope) },

@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -98,6 +99,8 @@ import com.example.util.openWhatsAppClickToChat
 fun KiranaCard(
     modifier: Modifier = Modifier,
     containerColor: Color = PureWhite,
+    borderColor: Color = OutlineHairline,
+    borderWidth: Dp = 1.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -109,7 +112,7 @@ fun KiranaCard(
         modifier = cardModifier,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(1.dp, OutlineHairline),
+        border = BorderStroke(borderWidth, borderColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
@@ -463,6 +466,7 @@ fun ProductFormDialog(
     initialProduct: Product?,
     prefilledBarcode: String?,
     categories: List<Category>,
+    defaultLowStockThreshold: Double = 5.0,
     onDismiss: () -> Unit,
     onScanBarcodeRequested: (() -> Unit)? = null,
     onSave: (Product) -> Unit
@@ -486,8 +490,11 @@ fun ProductFormDialog(
     var stockQty by remember(initialProduct) {
         mutableStateOf(if (initialProduct != null) formatQty(initialProduct.stockQty) else "0")
     }
-    var lowStock by remember(initialProduct) {
-        mutableStateOf(if (initialProduct != null) formatQty(initialProduct.lowStockThreshold) else "5")
+    var lowStock by remember(initialProduct, defaultLowStockThreshold) {
+        mutableStateOf(
+            if (initialProduct != null) formatQty(initialProduct.lowStockThreshold)
+            else formatQty(defaultLowStockThreshold)
+        )
     }
     var unit by remember(initialProduct) { mutableStateOf(initialProduct?.unit?.ifBlank { null } ?: "pcs") }
     var imageUri by remember(initialProduct) { mutableStateOf(initialProduct?.imageUri ?: "") }
